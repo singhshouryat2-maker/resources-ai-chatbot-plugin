@@ -15,6 +15,8 @@ from api.services.chat_service import (
     retrieve_context,
 )
 from api.config.loader import CONFIG
+from api.prompts.prompt_limit import PromptLimit
+from api.services.memory import init_session
 from api.tools.tools import TOOL_REGISTRY
 from api.tools.utils import get_default_tools_call
 
@@ -749,3 +751,67 @@ def test_execute_search_tools_runs_default_calls(mocker):
     for name, mock_tool in registry.items():
         mock_tool.assert_called_once()
         assert f"{name} output" in result
+
+
+def _limit_provider(mock_llm_provider, max_words):
+    """Give the mocked model a window, counted in words."""
+    mock_llm_provider.get_prompt_limit.return_value = PromptLimit(
+        max_words, lambda text: len(text.split()))
+
+
+def test_long_prompt_is_shortened_for_a_model_with_a_small_window(
+    mock_get_session, mock_retrieve_context, mock_llm_provider
+):
+    """Test that a reply doesn't fail because of too many search results and messages."""
+    _limit_provider(mock_llm_provider, 400)
+    mock_get_session.return_value.chat_memory.messages = [
+        MagicMock(type="human", content=f"message-{number}") for number in range(500)]
+    mock_retrieve_context.return_value = "\n\n".join(
+        f"[Source: docs]\nresult-{rank} " + "word " * 50 for rank in range(16))
+    mock_llm_provider.generate.return_value = "Answer"
+
+    assert get_chatbot_reply("session-id", "How do I archive artifacts?").reply == "Answer"
+
+    prompt = mock_llm_provider.generate.call_args.kwargs["prompt"]
+    assert len(prompt.split()) <= 400
+    for part in ("How do I archive artifacts?", "message-499", "result-0"):
+        assert part in prompt
+
+
+def test_long_streamed_prompt_is_shortened_too(mocker, mock_llm_provider):
+    """Test that the WebSocket reply uses the same limit."""
+    _limit_provider(mock_llm_provider, 400)
+    mocker.patch("api.services.chat_service.retrieve_context", return_value="word " * 1000)
+    prompts = []
+
+    async def fake_stream(prompt, max_tokens):  # pylint: disable=unused-argument
+        prompts.append(prompt)
+        yield "Answer"
+
+    mock_llm_provider.generate_stream = fake_stream
+    session_id = init_session()
+
+    async def collect():
+        return [token async for token in get_chatbot_reply_stream(session_id, "Hi")]
+
+    assert asyncio.run(collect()) == ["Answer"]
+    assert len(prompts[0].split()) <= 400
+
+
+def test_search_query_for_a_long_log_is_built_from_its_errors(
+    mock_get_session, mock_retrieve_context, mock_llm_provider
+):
+    """Test that a log which is longer than the window still gets its own search."""
+    _limit_provider(mock_llm_provider, 400)
+    mock_get_session.return_value.chat_memory.messages = []
+    mock_retrieve_context.return_value = "Context"
+    mock_llm_provider.generate.side_effect = ["voucher applied twice", "Answer"]
+    log = "\n".join(
+        ["[ERROR] at line of a long stack trace"] * 300 + ["[ERROR] CheckoutTest failed"])
+
+    get_chatbot_reply("session-id", log)
+
+    query_prompt = mock_llm_provider.generate.call_args_list[0].kwargs["prompt"]
+    assert len(query_prompt.split()) <= 400
+    assert "CheckoutTest failed" in query_prompt
+    mock_retrieve_context.assert_called_once_with("voucher applied twice")

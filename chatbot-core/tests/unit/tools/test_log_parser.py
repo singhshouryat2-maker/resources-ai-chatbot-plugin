@@ -129,3 +129,13 @@ def test_is_pasted_build_log_ignores_one_line_question():
 def test_is_pasted_build_log_ignores_text_without_markers():
     """Multi-line text with no failure marker is not a log."""
     assert not is_pasted_build_log("How do I\nconfigure a\nmultibranch pipeline?")
+
+
+def test_extract_from_an_excerpt_keeps_the_original_line_numbers():
+    """The lines of an excerpt already have the numbers of the full log."""
+    log = "\n".join(["build output"] * 40 + ["[ERROR] Tests failed", "Finished: FAILURE"])
+    excerpt = extract_relevant_log_lines(log)
+
+    result = extract_relevant_log_lines(excerpt, context_before=0, context_after=0)
+
+    assert result == "41: [ERROR] Tests failed\n42: Finished: FAILURE"

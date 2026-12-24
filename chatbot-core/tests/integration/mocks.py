@@ -14,7 +14,9 @@ def fastapi_app() -> FastAPI:
 @pytest.fixture
 def mock_llm_provider(mocker):
     """Mock the LLM provider generate function."""
-    return mocker.patch("api.services.chat_service.llm_provider")
+    provider = mocker.patch("api.services.chat_service.llm_provider")
+    provider.get_prompt_limit.return_value = None
+    return provider
 
 @pytest.fixture
 def mock_get_relevant_documents(mocker):

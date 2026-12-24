@@ -13,6 +13,7 @@ from api.models.llama_cpp_provider import llm_provider
 from api.models.provider_manager import build_provider_manager, get_current_provider
 from api.models.schemas import ChatResponse, QueryType, try_str_to_query_type, FileAttachment
 from api.prompts.prompt_builder import build_prompt
+from api.prompts.prompt_limit import UPLOADED_FILES_LABEL, PromptLimit
 from api.prompts.prompts import (
     CONTEXT_RELEVANCE_PROMPT,
     QUERY_CLASSIFIER_PROMPT,
@@ -119,7 +120,7 @@ def get_chatbot_reply(
     # Process file context if files are provided
     context = _process_file_context(context, files)
 
-    prompt = build_prompt(user_input, context, memory)
+    prompt = build_prompt(user_input, context, memory, limit=_get_prompt_limit())
 
     logger.debug("Generating answer with prompt: %s",
                  _sanitize_log_payload(prompt))
@@ -151,7 +152,7 @@ def _process_file_context(context: str, files: Optional[List[FileAttachment]]) -
 
     if file_context:
         logger.info("File context added: %d characters", len(file_context))
-        return f"{context}\n\n[User Uploaded Files]\n{file_context}"
+        return f"{context}\n\n{UPLOADED_FILES_LABEL}\n{file_context}"
 
     return context
 
@@ -323,7 +324,7 @@ def _get_reply_simple_query_pipeline(query: str, memory) -> str:
     if relevance != 1:
         return f"Unfortunately we are not able to respond to your question about {query}."
 
-    prompt = build_prompt(query, retrieved_context, memory)
+    prompt = build_prompt(query, retrieved_context, memory, limit=_get_prompt_limit())
 
     return generate_answer(prompt)
 
@@ -506,6 +507,15 @@ def retrieve_context(user_input: str) -> str:
     return "\n\n".join(context_texts)
 
 
+def _get_prompt_limit() -> Optional[PromptLimit]:
+    """How long a prompt for the current model may be, or None if it doesn't matter."""
+    provider = get_current_provider() or llm_provider
+    if provider is None:
+        return None
+
+    return provider.get_prompt_limit(llm_config["max_tokens"])
+
+
 def generate_answer(prompt: str, max_tokens: Optional[int] = None) -> str:
     """
     Generates a completion from the language model for the given prompt.
@@ -622,7 +632,7 @@ async def get_chatbot_reply_stream(
     context = await asyncio.to_thread(_retrieve_context_for, user_input)
     logger.debug("Context retrieved: %s", _sanitize_log_payload(context))
 
-    prompt = build_prompt(user_input, context, memory)
+    prompt = build_prompt(user_input, context, memory, limit=_get_prompt_limit())
     logger.debug(
         "Generating streaming answer with prompt: %s",
         _sanitize_log_payload(prompt)
@@ -678,6 +688,11 @@ def _generate_search_query_from_logs(log_text: str) -> str:
     Uses the LLM to extract a concise error signature from the logs
     to use as a search query for the vector database.
     """
+    limit = _get_prompt_limit()
+    if limit:
+        room = limit.max_tokens - limit.count_tokens(LOG_SUMMARY_PROMPT)
+        log_text = limit.shorten_log(log_text, room)
+
     prompt = LOG_SUMMARY_PROMPT.format(log_data=log_text)
     search_query, succeeded = _generate_answer_with_status(prompt)
     if not succeeded:

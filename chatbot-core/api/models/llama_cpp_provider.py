@@ -13,13 +13,14 @@ on quantized models (GGUF format).
 import asyncio
 import logging
 from threading import Lock
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Optional
 
 # =========================
 # Third-party / local imports
 # =========================
 from api.config.loader import CONFIG
 from api.models.llm_provider import LLMProvider
+from api.prompts.prompt_limit import PromptLimit
 from utils import LoggerFactory
 try:
     from llama_cpp import Llama
@@ -60,6 +61,16 @@ class LlamaCppProvider(LLMProvider if LLAMA_CPP_AVAILABLE else object):
             verbose=llm_config["verbose"],
         )
         self.lock = Lock()
+
+    def get_prompt_limit(self, answer_tokens: int) -> Optional[PromptLimit]:
+        """llama.cpp refuses a prompt that is longer than the context window."""
+        if self.llm is None:
+            return None
+
+        return PromptLimit(
+            max_tokens=llm_config["context_length"] - answer_tokens,
+            count_tokens=lambda text: len(self.llm.tokenize(text.encode("utf-8"))),
+        )
 
     def generate(self, prompt: str, max_tokens: int) -> str:
         if not LLAMA_CPP_AVAILABLE:

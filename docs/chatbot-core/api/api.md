@@ -232,4 +232,6 @@ The API uses an abstract base class (`LLMProvider`) to decouple the chatbot logi
 
 The provider abstraction supports both the local `llama_cpp_provider`, which runs a GGUF model, and hosted providers routed through LiteLLM.
 
+The local model can only read `llm.context_length` tokens at once, and llama.cpp refuses a longer prompt. So a prompt that doesn't fit is shortened before it's sent (`api/prompts/prompt_limit.py`), and `llm.max_tokens` are kept free for the answer. The question and uploaded files come first, then the newest messages of the chat, then the best search results of every source. Of a long build log, the error lines stay. A larger `context_length` keeps more, but the default model needs about 256 MB more memory for every 2,048 tokens. Prompts for hosted models aren't shortened.
+
 Hosted-provider API keys are supplied through the local environment configuration and are not returned by the provider API. See the [third-party provider integration guide](../litellm.md) for provider setup and model selection.

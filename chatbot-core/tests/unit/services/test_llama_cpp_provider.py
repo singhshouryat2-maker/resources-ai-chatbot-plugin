@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from api.config.loader import CONFIG
 from api.models.llama_cpp_provider import LLAMA_CPP_AVAILABLE, LlamaCppProvider
 
 pytestmark = pytest.mark.skipif(
@@ -51,3 +52,14 @@ def test_generate_generic_exception(mock_llama_class):
     result = provider.generate("Prompt", max_tokens=10)
 
     assert "Sorry, something went wrong during generation." in result
+
+
+@patch("api.models.llama_cpp_provider.Llama")
+def test_prompt_limit_leaves_room_for_the_answer(mock_llama_class):
+    """Test that the limit follows the configured window and the model's own tokenizer."""
+    mock_llama_class.return_value.tokenize.side_effect = lambda text: text.split()
+
+    limit = LlamaCppProvider().get_prompt_limit(500)
+
+    assert limit.max_tokens == CONFIG["llm"]["context_length"] - 500
+    assert limit.count_tokens("Why does the build fail?") == 5

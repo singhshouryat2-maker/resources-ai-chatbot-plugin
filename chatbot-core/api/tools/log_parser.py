@@ -25,9 +25,10 @@ WRAPPER_ERROR_PATTERN = re.compile(
     re.IGNORECASE,
 )
 FAILURE_FOOTER_PATTERN = re.compile(
-    r"^\s*Finished:\s+FAILURE\s*$",
+    r"^\s*(?:\d+: )?Finished:\s+FAILURE\s*$",
     re.IGNORECASE,
 )
+NUMBERED_LINE_PATTERN = re.compile(r"\d+: ")
 
 
 def extract_relevant_log_lines(
@@ -184,6 +185,7 @@ def _find_failure_footer_indexes(lines: list[str]) -> list[int]:
 def _render_selected_lines(lines: list[str], selected_indexes: list[int]) -> str:
     """
     Render selected lines with original line numbers and omission markers.
+    Lines of an excerpt already have their numbers.
 
     Args:
         lines (list[str]): Full Jenkins console log lines.
@@ -199,7 +201,8 @@ def _render_selected_lines(lines: list[str], selected_indexes: list[int]) -> str
         if previous_index is not None and index > previous_index + 1:
             output.append("[... unrelated log lines omitted ...]")
 
-        output.append(f"{index + 1}: {lines[index]}")
+        numbered = NUMBERED_LINE_PATTERN.match(lines[index])
+        output.append(lines[index] if numbered else f"{index + 1}: {lines[index]}")
         previous_index = index
 
     return "\n".join(output)
